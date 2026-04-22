@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::OnceCell;
 
@@ -22,6 +23,7 @@ pub const CODEX_EXEC_SERVER_URL_ENV_VAR: &str = "CODEX_EXEC_SERVER_URL";
 #[derive(Debug)]
 pub struct EnvironmentManager {
     exec_server_url: Option<String>,
+    connect_timeout: Option<Duration>,
     local_runtime_paths: Option<ExecServerRuntimePaths>,
     disabled: bool,
     current_environment: OnceCell<Option<Arc<Environment>>>,
@@ -36,7 +38,11 @@ impl Default for EnvironmentManager {
 impl EnvironmentManager {
     /// Builds a manager from the raw `CODEX_EXEC_SERVER_URL` value.
     pub fn new(exec_server_url: Option<String>) -> Self {
-        Self::new_with_runtime_paths(exec_server_url, /*local_runtime_paths*/ None)
+        Self::new_with_runtime_paths_and_connect_timeout(
+            exec_server_url,
+            /*local_runtime_paths*/ None,
+            /*connect_timeout*/ None,
+        )
     }
 
     /// Builds a manager from the raw `CODEX_EXEC_SERVER_URL` value and local
@@ -45,9 +51,24 @@ impl EnvironmentManager {
         exec_server_url: Option<String>,
         local_runtime_paths: Option<ExecServerRuntimePaths>,
     ) -> Self {
+        Self::new_with_runtime_paths_and_connect_timeout(
+            exec_server_url,
+            local_runtime_paths,
+            /*connect_timeout*/ None,
+        )
+    }
+
+    /// Builds a manager from the raw `CODEX_EXEC_SERVER_URL` value, local
+    /// runtime paths, and an optional remote exec-server connect timeout.
+    pub fn new_with_runtime_paths_and_connect_timeout(
+        exec_server_url: Option<String>,
+        local_runtime_paths: Option<ExecServerRuntimePaths>,
+        connect_timeout: Option<Duration>,
+    ) -> Self {
         let (exec_server_url, disabled) = normalize_exec_server_url(exec_server_url);
         Self {
             exec_server_url,
+            connect_timeout,
             local_runtime_paths,
             disabled,
             current_environment: OnceCell::new(),
@@ -56,7 +77,9 @@ impl EnvironmentManager {
 
     /// Builds a manager from process environment variables.
     pub fn from_env() -> Self {
-        Self::from_env_with_runtime_paths(/*local_runtime_paths*/ None)
+        Self::from_env_with_runtime_paths_and_connect_timeout(
+            /*local_runtime_paths*/ None, /*connect_timeout*/ None,
+        )
     }
 
     /// Builds a manager from process environment variables and local runtime
@@ -64,9 +87,22 @@ impl EnvironmentManager {
     pub fn from_env_with_runtime_paths(
         local_runtime_paths: Option<ExecServerRuntimePaths>,
     ) -> Self {
-        Self::new_with_runtime_paths(
+        Self::from_env_with_runtime_paths_and_connect_timeout(
+            local_runtime_paths,
+            /*connect_timeout*/ None,
+        )
+    }
+
+    /// Builds a manager from process environment variables, local runtime
+    /// paths, and an optional remote exec-server connect timeout.
+    pub fn from_env_with_runtime_paths_and_connect_timeout(
+        local_runtime_paths: Option<ExecServerRuntimePaths>,
+        connect_timeout: Option<Duration>,
+    ) -> Self {
+        Self::new_with_runtime_paths_and_connect_timeout(
             std::env::var(CODEX_EXEC_SERVER_URL_ENV_VAR).ok(),
             local_runtime_paths,
+            connect_timeout,
         )
     }
 
@@ -76,12 +112,14 @@ impl EnvironmentManager {
         match environment {
             Some(environment) => Self {
                 exec_server_url: environment.exec_server_url().map(str::to_owned),
+                connect_timeout: environment.connect_timeout(),
                 local_runtime_paths: environment.local_runtime_paths().cloned(),
                 disabled: false,
                 current_environment: OnceCell::new(),
             },
             None => Self {
                 exec_server_url: None,
+                connect_timeout: None,
                 local_runtime_paths: None,
                 disabled: true,
                 current_environment: OnceCell::new(),
@@ -110,6 +148,7 @@ impl EnvironmentManager {
                         Environment::create_with_runtime_paths(
                             self.exec_server_url.clone(),
                             self.local_runtime_paths.clone(),
+                            self.connect_timeout,
                         )
                         .await?,
                     )))
@@ -128,6 +167,7 @@ impl EnvironmentManager {
 #[derive(Clone)]
 pub struct Environment {
     exec_server_url: Option<String>,
+    connect_timeout: Option<Duration>,
     remote_exec_server_client: Option<ExecServerClient>,
     exec_backend: Arc<dyn ExecBackend>,
     local_runtime_paths: Option<ExecServerRuntimePaths>,
@@ -137,6 +177,7 @@ impl Default for Environment {
     fn default() -> Self {
         Self {
             exec_server_url: None,
+            connect_timeout: None,
             remote_exec_server_client: None,
             exec_backend: Arc::new(LocalProcess::default()),
             local_runtime_paths: None,
@@ -155,7 +196,12 @@ impl std::fmt::Debug for Environment {
 impl Environment {
     /// Builds an environment from the raw `CODEX_EXEC_SERVER_URL` value.
     pub async fn create(exec_server_url: Option<String>) -> Result<Self, ExecServerError> {
-        Self::create_with_runtime_paths(exec_server_url, /*local_runtime_paths*/ None).await
+        Self::create_with_runtime_paths(
+            exec_server_url,
+            /*local_runtime_paths*/ None,
+            /*connect_timeout*/ None,
+        )
+        .await
     }
 
     /// Builds an environment from the raw `CODEX_EXEC_SERVER_URL` value and
@@ -163,6 +209,7 @@ impl Environment {
     pub async fn create_with_runtime_paths(
         exec_server_url: Option<String>,
         local_runtime_paths: Option<ExecServerRuntimePaths>,
+        connect_timeout: Option<Duration>,
     ) -> Result<Self, ExecServerError> {
         let (exec_server_url, disabled) = normalize_exec_server_url(exec_server_url);
         if disabled {
@@ -172,16 +219,12 @@ impl Environment {
         }
 
         let remote_exec_server_client = if let Some(exec_server_url) = &exec_server_url {
-            Some(
-                ExecServerClient::connect_websocket(RemoteExecServerConnectArgs {
-                    websocket_url: exec_server_url.clone(),
-                    client_name: "codex-environment".to_string(),
-                    connect_timeout: std::time::Duration::from_secs(5),
-                    initialize_timeout: std::time::Duration::from_secs(5),
-                    resume_session_id: None,
-                })
-                .await?,
-            )
+            let mut args = RemoteExecServerConnectArgs::new(
+                exec_server_url.clone(),
+                "codex-environment".to_string(),
+            );
+            args.connect_timeout = connect_timeout.unwrap_or(args.connect_timeout);
+            Some(ExecServerClient::connect_websocket(args).await?)
         } else {
             None
         };
@@ -195,6 +238,7 @@ impl Environment {
 
         Ok(Self {
             exec_server_url,
+            connect_timeout,
             remote_exec_server_client,
             exec_backend,
             local_runtime_paths,
@@ -208,6 +252,10 @@ impl Environment {
     /// Returns the remote exec-server URL when this environment is remote.
     pub fn exec_server_url(&self) -> Option<&str> {
         self.exec_server_url.as_deref()
+    }
+
+    pub fn connect_timeout(&self) -> Option<Duration> {
+        self.connect_timeout
     }
 
     pub fn local_runtime_paths(&self) -> Option<&ExecServerRuntimePaths> {
@@ -239,6 +287,7 @@ fn normalize_exec_server_url(exec_server_url: Option<String>) -> (Option<String>
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use super::Environment;
     use super::EnvironmentManager;
@@ -253,6 +302,7 @@ mod tests {
             .expect("create environment");
 
         assert_eq!(environment.exec_server_url(), None);
+        assert_eq!(environment.connect_timeout(), None);
         assert!(environment.remote_exec_server_client.is_none());
     }
 
@@ -317,6 +367,27 @@ mod tests {
         assert_eq!(
             EnvironmentManager::from_environment(Some(&environment)).local_runtime_paths,
             Some(runtime_paths)
+        );
+    }
+
+    #[tokio::test]
+    async fn environment_manager_carries_connect_timeout_from_environment() {
+        let manager = EnvironmentManager::new_with_runtime_paths_and_connect_timeout(
+            /*exec_server_url*/ None,
+            /*local_runtime_paths*/ None,
+            Some(Duration::from_secs(30)),
+        );
+
+        let environment = manager
+            .current()
+            .await
+            .expect("get current environment")
+            .expect("local environment");
+
+        assert_eq!(environment.connect_timeout(), Some(Duration::from_secs(30)));
+        assert_eq!(
+            EnvironmentManager::from_environment(Some(&environment)).connect_timeout,
+            Some(Duration::from_secs(30))
         );
     }
 

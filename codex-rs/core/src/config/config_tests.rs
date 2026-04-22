@@ -4995,6 +4995,7 @@ async fn test_precedence_fixture_with_o3_profile() -> std::io::Result<()> {
             experimental_realtime_ws_backend_prompt: None,
             experimental_realtime_ws_startup_context: None,
             experimental_thread_store_endpoint: None,
+            exec_server_connect_timeout: None,
             base_instructions: None,
             developer_instructions: None,
             guardian_policy_config: None,
@@ -5147,6 +5148,7 @@ async fn test_precedence_fixture_with_gpt3_profile() -> std::io::Result<()> {
         experimental_realtime_ws_backend_prompt: None,
         experimental_realtime_ws_startup_context: None,
         experimental_thread_store_endpoint: None,
+        exec_server_connect_timeout: None,
         base_instructions: None,
         developer_instructions: None,
         guardian_policy_config: None,
@@ -5297,6 +5299,7 @@ async fn test_precedence_fixture_with_zdr_profile() -> std::io::Result<()> {
         experimental_realtime_ws_backend_prompt: None,
         experimental_realtime_ws_startup_context: None,
         experimental_thread_store_endpoint: None,
+        exec_server_connect_timeout: None,
         base_instructions: None,
         developer_instructions: None,
         guardian_policy_config: None,
@@ -5432,6 +5435,7 @@ async fn test_precedence_fixture_with_gpt5_profile() -> std::io::Result<()> {
         experimental_realtime_ws_backend_prompt: None,
         experimental_realtime_ws_startup_context: None,
         experimental_thread_store_endpoint: None,
+        exec_server_connect_timeout: None,
         base_instructions: None,
         developer_instructions: None,
         guardian_policy_config: None,
@@ -6006,6 +6010,14 @@ fn config_toml_deserializes_mcp_oauth_callback_url() {
     );
 }
 
+#[test]
+fn config_toml_deserializes_exec_server_connect_timeout_ms() {
+    let toml = r#"exec_server_connect_timeout_ms = 30000"#;
+    let cfg: ConfigToml = toml::from_str(toml)
+        .expect("TOML deserialization should succeed for exec-server connect timeout");
+    assert_eq!(cfg.exec_server_connect_timeout_ms, Some(30_000));
+}
+
 #[tokio::test]
 async fn config_loads_mcp_oauth_callback_port_from_toml() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
@@ -6024,6 +6036,30 @@ mcp_oauth_callback_port = 5678
     .await?;
 
     assert_eq!(config.mcp_oauth_callback_port, Some(5678));
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_loads_exec_server_connect_timeout_from_toml() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let toml = r#"
+model = "gpt-5.4"
+exec_server_connect_timeout_ms = 30000
+"#;
+    let cfg: ConfigToml = toml::from_str(toml)
+        .expect("TOML deserialization should succeed for exec-server connect timeout");
+
+    let config = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    assert_eq!(
+        config.exec_server_connect_timeout,
+        Some(Duration::from_secs(30))
+    );
     Ok(())
 }
 

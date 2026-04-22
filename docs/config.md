@@ -56,6 +56,17 @@ Codex can run a notification hook when the agent finishes a turn. See the config
 
 When Codex knows which client started the turn, the legacy notify JSON payload also includes a top-level `client` field. The TUI reports `codex-tui`, and the app server reports the `clientInfo.name` value from `initialize`.
 
+## Remote exec-server timeout
+
+If you connect Codex to a remote exec-server, you can override the connect
+timeout in `~/.codex/config.toml`:
+
+```toml
+exec_server_connect_timeout_ms = 30000
+```
+
+When unset, Codex uses the built-in exec-server client default.
+
 ## JSON Schema
 
 The generated JSON Schema for `config.toml` lives at `codex-rs/core/config.schema.json`.

@@ -308,6 +308,11 @@ pub struct ConfigToml {
     /// Experimental / do not use. When set, app-server uses a remote thread
     /// store at this endpoint instead of the local filesystem/SQLite store.
     pub experimental_thread_store_endpoint: Option<String>,
+
+    /// Optional timeout in milliseconds for connecting to a remote exec-server.
+    /// When unset, Codex uses the built-in client default.
+    pub exec_server_connect_timeout_ms: Option<u64>,
+
     pub projects: Option<HashMap<String, ProjectConfig>>,
 
     /// Controls the web search tool mode: disabled, cached, or live.

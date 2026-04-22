@@ -93,6 +93,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::config::permissions::compile_permission_profile;
 use crate::config::permissions::get_readable_roots_required_for_codex_runtime;
@@ -534,6 +535,11 @@ pub struct Config {
     /// Experimental / do not use. When set, app-server uses a remote thread
     /// store at this endpoint instead of the local filesystem/SQLite store.
     pub experimental_thread_store_endpoint: Option<String>,
+
+    /// Optional timeout for connecting to a remote exec-server.
+    /// When unset, Codex uses the exec-server client's built-in default.
+    pub exec_server_connect_timeout: Option<Duration>,
+
     /// When set, restricts ChatGPT login to a specific workspace identifier.
     pub forced_chatgpt_workspace_id: Option<String>,
 
@@ -2319,6 +2325,9 @@ impl Config {
             experimental_realtime_ws_startup_context: cfg.experimental_realtime_ws_startup_context,
             experimental_realtime_start_instructions: cfg.experimental_realtime_start_instructions,
             experimental_thread_store_endpoint: cfg.experimental_thread_store_endpoint,
+            exec_server_connect_timeout: cfg
+                .exec_server_connect_timeout_ms
+                .map(Duration::from_millis),
             forced_chatgpt_workspace_id,
             forced_login_method,
             include_apply_patch_tool: include_apply_patch_tool_flag,

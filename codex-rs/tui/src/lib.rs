@@ -726,15 +726,18 @@ pub async fn run_main(
         }
     };
 
-    let environment_manager = Arc::new(EnvironmentManager::from_env_with_runtime_paths(Some(
-        ExecServerRuntimePaths::from_optional_paths(
+    let preload_environment_manager = Arc::new(EnvironmentManager::from_env_with_runtime_paths(
+        Some(ExecServerRuntimePaths::from_optional_paths(
             arg0_paths.codex_self_exe.clone(),
             arg0_paths.codex_linux_sandbox_exe.clone(),
-        )?,
-    )));
+        )?),
+    ));
     let cwd = cli.cwd.clone();
-    let config_cwd =
-        config_cwd_for_app_server_target(cwd.as_deref(), &app_server_target, &environment_manager)?;
+    let config_cwd = config_cwd_for_app_server_target(
+        cwd.as_deref(),
+        &app_server_target,
+        &preload_environment_manager,
+    )?;
 
     #[allow(clippy::print_stderr)]
     let config_toml = match load_config_as_toml_with_cli_overrides(
@@ -845,6 +848,15 @@ pub async fn run_main(
         cloud_requirements.clone(),
     )
     .await;
+    let environment_manager = Arc::new(
+        EnvironmentManager::from_env_with_runtime_paths_and_connect_timeout(
+            Some(ExecServerRuntimePaths::from_optional_paths(
+                arg0_paths.codex_self_exe.clone(),
+                arg0_paths.codex_linux_sandbox_exe.clone(),
+            )?),
+            config.exec_server_connect_timeout,
+        ),
+    );
 
     #[allow(clippy::print_stderr)]
     match check_execpolicy_for_warnings(&config.config_layer_stack).await {
